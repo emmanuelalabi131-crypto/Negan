@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Evening Walk</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#1b1c33;color:#fff;font-family:system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+#note{position:fixed;top:14px;left:14px;right:14px;text-align:center;text-shadow:0 1px 6px #000;pointer-events:none}
+#stick{position:fixed;left:26px;bottom:30px;width:120px;height:120px;border-radius:50%;border:2px solid #fff6}
+#knob{position:absolute;left:36px;top:36px;width:48px;height:48px;border-radius:50%;background:#fffc}
+</style>
+</head>
+<body>
+<div id="note">Loading your character…</div>
+<div id="stick"><div id="knob"></div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/fflate@0.6.9/umd/index.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/FBXLoader.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x2b2d52);
+scene.fog=new THREE.Fog(0x2b2d52,14,55);
+const cam=new THREE.PerspectiveCamera(45,innerWidth/innerHeight,.1,200);
+const ren=new THREE.WebGLRenderer({antialias:true});
+ren.setPixelRatio(Math.min(devicePixelRatio,2));
+ren.setSize(innerWidth,innerHeight);
+ren.outputEncoding=THREE.sRGBEncoding;
+ren.toneMapping=THREE.ACESFilmicToneMapping;
+ren.shadowMap.enabled=true;
+ren.shadowMap.type=THREE.PCFSoftShadowMap;
+document.body.prepend(ren.domElement);
+
+scene.add(new THREE.HemisphereLight(0x9fb4ff,0x4a3020,.7));
+const sun=new THREE.DirectionalLight(0xffb27a,1.6);
+sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048);
+Object.assign(sun.shadow.camera,{left:-8,right:8,top:8,bottom:-8});
+scene.add(sun,sun.target);
+
+// Grainy textures drawn in code
+function grain(base,repeat){
+  const c=document.createElement('canvas');c.width=c.height=256;
+  const g=c.getContext('2d');g.fillStyle=base;g.fillRect(0,0,256,256);
+  for(let i=0;i<9000;i++){
+    g.fillStyle=Math.random()<.5?'#00000022':'#ffffff18';
+    g.fillRect(Math.random()*256,Math.random()*256,1+Math.random()*3,1+Math.random()*3);
+  }
+  const t=new THREE.CanvasTexture(c);
+  t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(repeat,repeat);t.encoding=THREE.sRGBEncoding;
+  return t;
+}
+const std=o=>new THREE.MeshStandardMaterial(Object.assign({roughness:.95},o));
+function add(geo,m,x,y,z){
+  const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);o.castShadow=o.receiveShadow=true;scene.add(o);return o;
+}
+add(new THREE.PlaneGeometry(120,120),std({map:grain('#8a5438',40)}),0,0,0).rotation.x=-Math.PI/2;
+
+const wall=std({map:grain('#c9a27a',2)}),roof=std({map:grain('#6e3424',3),roughness:.7});
+const glow=new THREE.MeshBasicMaterial({color:0xffd08a});
+for(let i=0;i<8;i++){
+  const x=i%2?7:-7,z=4-Math.floor(i/2)*9;
+  add(new THREE.BoxGeometry(5,3,5),wall,x,1.5,z);
+  add(new THREE.ConeGeometry(4.2,1.7,4),roof,x,3.85,z).rotation.y=Math.PI/4;
+  add(new THREE.BoxGeometry(.05,.9,1),glow,x-Math.sign(x)*2.52,1.7,z);
+}
+
+const hero=new THREE.Group();scene.add(hero);
+let mixer,walk,idle,moving=false;
+const loader=new THREE.FBXLoader();
+
+// Keeps the walk on the spot so the code controls where the body goes
+function inPlace(clip){
+  clip.tracks.forEach(t=>{
+    if(/hips\.position$/i.test(t.name))
+      for(let i=0;i<t.values.length;i+=3){t.values[i]=t.values[0];t.values[i+2]=t.values[2];}
+  });
+  return clip;
+}
+
+loader.load('character.fbx',model=>{
+  const size=new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3());
+  model.scale.multiplyScalar(1.75/size.y);
+  model.traverse(o=>{if(o.isMesh){o.castShadow=o.receiveShadow=true;o.frustumCulled=false;}});
+  hero.add(model);
+  if(!model.animations.length){$('note').textContent='character.fbx has no animation. Download it with the Walking animation.';return;}
+  mixer=new THREE.AnimationMixer(model);
+  walk=mixer.clipAction(inPlace(model.animations[0]));
+  walk.play();walk.setEffectiveWeight(0);
+  $('note').textContent='Use the circle to walk';
+  loader.load('idle.fbx',a=>{idle=mixer.clipAction(inPlace(a.animations[0]));idle.play();},undefined,()=>{});
+},undefined,()=>$('note').textContent='Could not load character.fbx. Upload it beside index.html.');
+
+let move={x:0,y:0},id=null;
+function stick(e){
+  const r=$('stick').getBoundingClientRect();
+  const x=(e.clientX-r.left-60)/45,y=(e.clientY-r.top-60)/45,l=Math.max(1,Math.hypot(x,y));
+  move={x:x/l,y:y/l};
+  $('knob').style.transform=`translate(${move.x*36}px,${move.y*36}px)`;
+}
+$('stick').addEventListener('pointerdown',e=>{id=e.pointerId;stick(e);});
+addEventListener('pointermove',e=>{if(e.pointerId===id)stick(e);});
+const release=e=>{if(e.pointerId===id){id=null;move={x:0,y:0};$('knob').style.transform='';}};
+addEventListener('pointerup',release);addEventListener('pointercancel',release);
+addEventListener('resize',()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();ren.setSize(innerWidth,innerHeight);});
+
+const clock=new THREE.Clock();
+let blend=0;
+(function loop(){
+  requestAnimationFrame(loop);
+  const dt=Math.min(clock.getDelta(),.05),p=hero.position;
+  const speed=Math.hypot(move.x,move.y);
+  moving=speed>.1;
+  if(moving&&mixer){
+    p.x=THREE.MathUtils.clamp(p.x+move.x*1.6*dt,-4,4);
+    p.z=THREE.MathUtils.clamp(p.z+move.y*1.6*dt,-28,8);
+    const turn=Math.atan2(move.x,move.y)-hero.rotation.y;
+    hero.rotation.y+=Math.atan2(Math.sin(turn),Math.cos(turn))*Math.min(1,dt*10);
+  }
+  blend+=((moving?1:0)-blend)*Math.min(1,dt*8);
+  if(mixer){
+    walk.setEffectiveWeight(idle?blend:1);
+    walk.timeScale=idle?1:(moving?1:0);
+    if(idle)idle.setEffectiveWeight(1-blend);
+    mixer.update(dt);
+  }
+  cam.position.set(p.x*.7,2.3,p.z+4.8);
+  cam.lookAt(p.x,1.1,p.z);
+  sun.position.set(p.x-6,7,p.z+4);sun.target.position.copy(p);
+  ren.render(scene,cam);
+})();
+</script>
+</body>
+</html>
